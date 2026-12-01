@@ -390,7 +390,16 @@ handling. Shared state includes PostgreSQL for sessions, JWT revocation,
 throttles and the delivery ledger, Redis for the catalog cache, RabbitMQ for
 events, shared Laravel signing keys and the shared upload volume. Compiled
 application configuration is generated in each replica from the same inputs.
-The three mail consumers keep one unacknowledged message each.
+The three mail consumers keep one unacknowledged message each. RabbitMQ
+defers redeliveries that still have an active SQL lease using the durable
+`.lease` queue for that handler. The handoff preserves the event ID,
+generation, and attempt count. Surviving workers can process fresh events
+while a killed worker’s lease expires.
+
+Nginx dispatches mutations to at most one PHP-FPM replica. GET and HEAD
+retain upstream failover. If the connection drops after a mutation was sent,
+the client receives a gateway error and the operation’s outcome can be
+ambiguous.
 
 The [demo guide](docs/runtime/requirement-5.md) and
 [verification report](docs/verification/requirement-5.md) record the executable

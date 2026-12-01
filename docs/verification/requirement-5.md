@@ -40,3 +40,23 @@ verification exercises the authenticated API separately. Counts and timings
 describe this local run. Mail acceptance was measured at the local SMTP
 fixture. The external Gmail inbox check and visible two-browser check are
 recorded in [Requirement 4 live verification](2026-11-18-requirement-4-live.md).
+
+## Final review follow-up
+
+| Issue | Before | After |
+| --- | --- | --- |
+| A lost FastCGI response can replay a mutation | The disposable fixture wrote its dispatch counter and killed the PHP worker before it sent headers. Original Nginx reached PHP twice for the same PUT. A real absolute stock update can overwrite a reservation made between those dispatches. | The original Nginx retry policy is retained for GET and HEAD. The write policy makes one PHP-FPM dispatch, and a lost response returns the existing JSON 502. The fixture checks the dispatch count for PUT, DELETE, and GET. |
+| A lost worker leaves a delivery lease | The regression test against the previous ledger threw on the active lease. With surviving workers, repeatedly closing consumer connections can exhaust the quorum queue's delivery limit before the lease ends. | A surviving worker confirms a durable handoff to the handler's `.lease` queue and acknowledges the old delivery. The event returns with the same generation after the normal 90-second delay. The demo holds a real SMTP delivery, kills its worker, and checks delivery and queue state while that worker stays down. |
+
+The full live rerun recorded 500 HTTP 200 responses split **170 / 167 / 163**
+across the app replicas. It recorded 416 successful requests during the
+confirmed app outage, an authenticated order status change and WebSocket
+event during that outage, and traffic returning to the restarted replica.
+Both surviving mail workers each delivered three fresh orders while their
+peer was down. They also recovered the interrupted order exactly once after
+the full lease delay, and the dead-letter count stayed unchanged.
+
+The module architecture guard and **157 Laravel tests with 742 assertions**
+passed. Live SMTP interrupted the message before provider acceptance. A crash
+after provider acceptance and before updating the ledger can still produce a
+duplicate.

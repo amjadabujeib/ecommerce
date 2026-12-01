@@ -47,14 +47,20 @@ successful one-shot as a container that has to stay running.
    order visibility, JWT logout, and the shared login rate limit.
 3. **Workers.** RabbitMQ shows three consumers on one queue. The verifier
    matches order IDs, worker success records, and messages accepted by the
-   local SMTP server. It stops one worker and submits new orders while the
-   other two continue. The stopped worker is restored after the test.
+   local SMTP server. It kills a worker while the SMTP fixture is holding a
+   delivery before acceptance. The other two workers process new orders and
+   recover the interrupted order after its real 90-second lease expires.
+   The killed worker is restored after the test.
 4. **Failover.** k6 starts steady traffic and the verifier waits to see all
    three apps serving requests. It stops `app-2` and confirms that both
    survivors keep serving, with zero failed requests and an authenticated
    admin status change delivered to the owner over WebSocket. After restart,
    k6 confirms the restored replica serves requests again.
-5. **Before and after.** Explain the failures and corresponding results in the
+5. **Lost responses.** A disposable FastCGI fixture records that PHP received
+   each request and terminates the first handler before returning a response.
+   GET is retried and returns 200. PUT and DELETE return the JSON 502
+   response and each reaches PHP once.
+6. **Before and after.** Explain the failures and corresponding results in the
    [verification report](../verification/requirement-5.md).
 
 `least_conn` prefers the replica with the fewest active connections. Slow work
@@ -65,7 +71,8 @@ shared volume, so requests can safely go to any healthy replica.
 
 RabbitMQ assigns a delivery to a single available consumer. A shared
 PostgreSQL delivery ledger prevents independent workers from sending the same
-successfully recorded event again. If SMTP accepts a message and the worker
+successfully recorded event again. An in-flight redelivery waits in a durable
+RabbitMQ delay queue while another worker still owns its lease. If SMTP accepts a message and the worker
 dies before recording that acceptance, redelivery can still produce a
 duplicate. The demo uses a local SMTP server and checks observed acceptance
 counts by order ID.

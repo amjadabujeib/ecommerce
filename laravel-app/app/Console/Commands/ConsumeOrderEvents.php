@@ -46,6 +46,13 @@ final class ConsumeOrderEvents extends Command
                         return;
                     }
                     $plan = $ledger->deliver($event, $path, $generation, fn () => $delivery->{$path}($event));
+                    if ($plan['action'] === 'defer') {
+                        // A surviving worker must stay available for fresh work while the old lease expires.
+                        $broker->publishToQueue($event, RabbitBroker::queue($path).'.lease', $generation);
+                        $message->ack();
+
+                        return;
+                    }
                     if ($plan['action'] !== 'ack') {
                         $destination = RabbitBroker::queue($path).($plan['action'] === 'dlq' ? '.dlq' : '.retry.'.$plan['delay']);
                         $broker->publishToQueue($event, $destination, $plan['generation'], ['failure_type' => $plan['error_type'], 'failure_history' => json_encode($plan['failure_history'], JSON_THROW_ON_ERROR)]);

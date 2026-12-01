@@ -20,7 +20,8 @@ final class DeliveryLedger
                 return ['action' => 'ack'];
             }
             if ($row->state === 'processing' && $row->leased_until !== null && now()->lessThan($row->leased_until)) {
-                throw new RuntimeException('Delivery is leased by another consumer.');
+                // Keep the original generation and attempt count while the owner may still finish.
+                return ['action' => 'defer'];
             }
             if ($row->state === 'failed' && $generation === $row->generation) {
                 return $this->failurePlan($row->attempts, $generation, $row->last_error, json_decode($row->failure_history ?? '[]', true));

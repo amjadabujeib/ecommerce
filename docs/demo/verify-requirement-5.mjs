@@ -73,10 +73,10 @@ function k6(phase, points) {
     });
 }
 
-async function stopThenRestore(service, verify) {
+async function stopThenRestore(service, verify, grace = '3') {
     const id = services[service].Id;
     try {
-        await verify(() => cli('stop', '--time', '3', id));
+        await verify(() => cli('stop', '--time', grace, id));
     } finally {
         if (await cli('inspect', '--format', '{{.State.Running}}', id) !== 'true') await cli('start', id);
     }
@@ -90,6 +90,28 @@ async function readPoints(path) {
     // The writer can still be writing the final line.
     return file.split('\n').slice(0, -1).map(line => JSON.parse(line))
         .filter(row => row.type === 'Point' && row.metric === 'replica_responses');
+}
+
+async function checkFastcgiReplay() {
+    const cases = [['PUT', 502, 1], ['DELETE', 502, 1], ['GET', 200, 2]];
+    for (const [index, [method, expectedStatus, expectedAttempts]] of cases.entries()) {
+        // Each fault puts a peer in passive cooldown. Give that peer time to
+        // rejoin before the next independent fault.
+        if (index > 0) await sleep(11_000);
+        const url = `${base}/r5-fastcgi-fixture.php?probe=${randomUUID()}`;
+        const response = await fetch(url, {
+            method, redirect: 'error', signal: AbortSignal.timeout(8000),
+            ...(method === 'PUT' ? { body: 'fixture write' } : {}),
+        });
+        const result = await response.json();
+        const count = await fetch(`${url}&count=1`, { signal: AbortSignal.timeout(5000) });
+        assert.equal(count.status, 200);
+        const { attempts } = await count.json();
+        assert.equal(attempts, expectedAttempts, `${method} reached PHP ${attempts} times after losing the first response`);
+        assert.equal(response.status, expectedStatus, `${method} response after losing the first upstream`);
+        if (expectedStatus === 502) assert.equal(result.code, 'service_unavailable');
+        console.log(`Lost FastCGI response for ${method}: HTTP ${response.status}, ${attempts} PHP dispatch(es).`);
+    }
 }
 
 async function checkFailover(probe) {
@@ -106,6 +128,12 @@ async function checkFailover(probe) {
             await stop();
             const stoppedAt = Date.now();
             assert.ok(!ended, 'k6 completed before app-2 stopped.');
+            await waitFor('k6 did not reach both surviving apps before the authenticated write.', async () => {
+                const seen = new Set((await readPoints(path))
+                    .filter(row => Date.parse(row.data.time) > stoppedAt)
+                    .map(row => row.data.tags.replica));
+                return seen.has('app-1') && seen.has('app-3');
+            });
             await probe();
             await traffic;
             const window = (await readPoints(path)).filter(row => Date.parse(row.data.time) > stoppedAt);
@@ -165,17 +193,22 @@ async function consumers(expected) {
     });
 }
 
-async function mailBatch(token, product, activeWorkers) {
-    const orders = [];
-    for (let i = 0; i < activeWorkers.length * 3; i++) {
-        const cart = await api('POST', `/cart/${product}`, { token, body: { quantity: 1 } });
-        const order = await api('POST', '/orders', { token, status: 201 });
-        assert.ok(replicas.includes(cart.replica) && replicas.includes(order.replica));
-        orders.push(order.data.data.id);
-    }
-    const smtpIds = async () => JSON.parse(await container('smtp', 'node', '-e',
+async function placeOrder(token, product) {
+    const cart = await api('POST', `/cart/${product}`, { token, body: { quantity: 1 } });
+    const order = await api('POST', '/orders', { token, status: 201 });
+    assert.ok(replicas.includes(cart.replica) && replicas.includes(order.replica));
+    return order.data.data.id;
+}
+
+async function smtpIds() {
+    return JSON.parse(await container('smtp', 'node', '-e',
         "const fs=require('node:fs'); console.log(fs.existsSync('/tmp/mail.json')?fs.readFileSync('/tmp/mail.json','utf8'):'[]')"))
         .map(mail => Number(mail.match(/^Subject: NovaCart order #(\d+) confirmed\s*$/m)?.[1]));
+}
+
+async function mailBatch(token, product, activeWorkers) {
+    const orders = [];
+    for (let i = 0; i < activeWorkers.length * 3; i++) orders.push(await placeOrder(token, product));
     await waitFor('SMTP did not accept every test order.', async () => {
         const accepted = await smtpIds();
         return orders.every(id => accepted.includes(id));
@@ -203,13 +236,56 @@ async function mailBatch(token, product, activeWorkers) {
     return orders;
 }
 
+async function mailQueueDepth(queue) {
+    const table = await container('app', 'php', 'artisan', 'messaging:dlq', 'mail');
+    const parts = table.split('\n').map(line => line.split('|').map(value => value.trim()))
+        .find(row => row[1] === queue);
+    assert.ok(parts, `Missing queue ${queue}`);
+    return Number(parts[2]);
+}
+
+async function checkInterruptedMail(token, product) {
+    const dlq = 'novacart.mail.v1.dlq';
+    const initialDeadLetters = await mailQueueDepth(dlq);
+    await container('smtp', 'rm', '-f', '/tmp/receiving');
+    await container('smtp', 'touch', '/tmp/hold');
+    try {
+        const order = await placeOrder(token, product);
+        const address = await waitFor('No worker reached SMTP.', async () =>
+            await container('smtp', 'cat', '/tmp/receiving').catch(() => null), 10_000);
+        const index = workers.findIndex(worker => Object.values(services[worker].NetworkSettings.Networks)
+            .some(network => network.IPAddress === address));
+        assert.ok(index >= 0, 'Could not identify the worker that reached local SMTP.');
+        assert.ok(!(await smtpIds()).includes(order), 'SMTP accepted the held order before the shutdown.');
+        await stopThenRestore(workers[index], async stop => {
+            await stop();
+            await container('smtp', 'rm', '-f', '/tmp/hold');
+            await consumers(2);
+            const leaseQueue = 'novacart.mail.v1.lease';
+            await waitFor('The held order was not deferred while its lease was active.', async () =>
+                await mailQueueDepth(leaseQueue) === 1);
+            console.log(`Killed ${workerLabels[index]} during order ${order}. Its delivery is deferred while the other workers continue.`);
+            await mailBatch(token, product, workerLabels.filter((_, position) => position !== index));
+            await waitFor('The interrupted order was not delivered after the real lease expired.', async () =>
+                (await smtpIds()).includes(order), 110_000);
+            assert.equal((await smtpIds()).filter(id => id === order).length, 1);
+            assert.equal(await mailQueueDepth(leaseQueue), 0);
+            assert.equal(await mailQueueDepth(dlq), initialDeadLetters);
+            console.log(`Interrupted order ${order} recovered once while ${workerLabels[index]} stayed down.`);
+        }, '0');
+    } finally {
+        await container('smtp', 'rm', '-f', '/tmp/hold');
+    }
+    await consumers(3);
+}
+
 async function collectReplicas(probe) {
     const seen = new Set();
     for (let i = 0; i < 15 && seen.size < 3; i++) seen.add((await probe()).replica);
     assert.deepEqual([...seen].sort(), replicas);
 }
 
-try {
+async function checkScaling() {
     await k6('distribution');
     const run = randomUUID().slice(0, 8);
     const login = async (email, password) => (await api('POST', '/login', { body: { email, password } })).data.token;
@@ -254,12 +330,7 @@ try {
     await malformedQuarantine();
     const adminEvents = await subscribe(admin, 'private-admin.orders');
     const originalOrders = await mailBatch(buyer, product.id, workerLabels);
-    await stopThenRestore('mail-worker-2', async stop => {
-        await stop();
-        await consumers(2);
-        await mailBatch(buyer, product.id, ['mail-worker-1', 'mail-worker-3']);
-    });
-    await consumers(3);
+    await checkInterruptedMail(buyer, product.id);
     const orderId = originalOrders[0];
     const orderMatches = message => JSON.parse(message.data).order_id === orderId;
     await adminEvents('order.created', orderMatches);
@@ -287,6 +358,11 @@ try {
     }
     assert.deepEqual([...loginReplicas].sort(), replicas);
     console.log('Checkout data, JWT revocation, and login throttling are shared across all three replicas.');
+}
+
+try {
+    if (process.env.R5_CHECK !== 'fastcgi') await checkScaling();
+    await checkFastcgiReplay();
 } finally {
     for (const ws of sockets) ws.close();
     await rm(dir, { recursive: true, force: true });

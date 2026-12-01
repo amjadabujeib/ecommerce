@@ -4,9 +4,16 @@ x-core: &core
 
 services:
   app-init: *core
-  app: *core
-  app-2: *core
-  app-3: *core
+  app:
+    <<: *core
+    volumes: &fastcgi-fixture
+      - ./docs/demo/requirement-5-fastcgi-fixture.php:/var/www/html/public/r5-fastcgi-fixture.php:ro
+  app-2:
+    <<: *core
+    volumes: *fastcgi-fixture
+  app-3:
+    <<: *core
+    volumes: *fastcgi-fixture
   scheduler: *core
   messaging-setup: *core
   event-relay: *core
