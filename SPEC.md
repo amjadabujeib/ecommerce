@@ -11,10 +11,11 @@ Source presentations, converted slide by slide into English:
 - [Requirements 1 and 2](docs/requirements/requirements-1-2.md): 15 slides; abbreviated below as **R12**.
 - [Requirement 3](docs/requirements/requirement-3.md): 12 slides; abbreviated below as **R3**.
 - [Requirement 4](docs/requirements/requirement-4.md): 12 slides; abbreviated below as **R4**, supplemented by the [interview checklist image conversion](docs/requirements/requirement-4-interview.md).
+- [Requirement 5](docs/requirements/requirement-5.md): 11 slides and the evaluation checklist.
 
 The presentations govern course obligations. This file governs the repository's chosen implementation of those obligations. README descriptions, collection assertions, comments, and example scripts are supporting evidence, not proof of correctness. When they disagree, reconcile them explicitly rather than silently changing the course scope.
 
-**Current priority:** requirements 1–3 have local technical verification, including the cache/routing corrections in commit `3bc965a` and [the latest verification report](docs/verification/2026-11-17-cache-routing.md). Shared review, merge/deployment and per-member course participation remain separate from local technical evidence. Requirement 4 now has implementation, automated verification, real Gmail inbox receipt and a visible two-browser demonstration (see section 7); clean production-image build and shared course/team sign-off remain separate. Requirements 5–6 remain roadmap context only.
+**Current priority:** requirements 1–3 have local technical verification, including the cache/routing corrections in commit `3bc965a` and [the latest verification report](docs/verification/2026-11-17-cache-routing.md). Shared review, merge/deployment and per-member course participation remain separate from local technical evidence. Requirement 4 now has implementation, automated verification, real Gmail inbox receipt and a visible two-browser demonstration (see section 7); clean production-image build and shared course/team sign-off remain separate. Requirement 5 implementation and verification are described in section 8. Requirement 6 is the next milestone.
 
 ## 2. Course requirements and acceptance criteria
 
@@ -376,9 +377,29 @@ Default retries are one initial attempt plus retries after 5/30/120 seconds. The
 
 The local technical demonstration now includes real Gmail receipt, two visible browser sessions, measured update delays and recovery after a temporary subscription-authorization outage. Fresh production images and image-only recovery are also verified in the [build report](docs/verification/2026-11-18-clean-image-build.md). Shared deployment, teammate review and per-member course obligations remain separate. Verification reports retain their practical limits and exclude credentials/customer addresses.
 
-## 8. Scope and team workflow
+## 8. Requirement 5 — scaling and load distribution
 
-Requirements 1–2 exclude payment providers, frontend visual polish, discounts/reviews/shipping integrations, and requirement 3 optimizations. Basic Notifications remains a required module; asynchronous/real-time delivery is implemented in the optional requirement 4 stack, with its local external-email/browser demonstration verified; shared course sign-off remains separate. Requirement 4 explicitly requires RabbitMQ; the WebSocket server and external mail vendor are choices subject to its acceptance gate. Requirements 5–6 concern scaling/load distribution and monitoring/fault tracing and have roadmap titles only.
+The [course slides and evaluation checklist](docs/requirements/requirement-5.md)
+require three app replicas, shared services, three workers competing on the
+same queue, continued service with one replica stopped, and before-and-after
+evidence for problems exposed by scaling.
+
+The [scale overlay](docker-compose.scale.yml) runs with the performance and
+real-time overlays. Nginx uses least connections and passive upstream failure
+handling. Shared state includes PostgreSQL for sessions, JWT revocation,
+throttles and the delivery ledger, Redis for the catalog cache, RabbitMQ for
+events, shared Laravel signing keys and the shared upload volume. Compiled
+application configuration is generated in each replica from the same inputs.
+The three mail consumers keep one unacknowledged message each.
+
+The [demo guide](docs/runtime/requirement-5.md) and
+[verification report](docs/verification/requirement-5.md) record the executable
+checks and their results. Local SMTP is used for isolated worker verification.
+Requirement 4’s existing real-mail demonstration covers external inbox delivery.
+
+## 9. Scope and team workflow
+
+Requirements 1–2 exclude payment providers, frontend visual polish, discounts/reviews/shipping integrations, and requirement 3 optimizations. Basic Notifications remains a required module; asynchronous/real-time delivery is implemented in the optional requirement 4 stack, with its local external-email/browser demonstration verified; shared course sign-off remains separate. Requirement 4 explicitly requires RabbitMQ; the WebSocket server and external mail vendor are choices subject to its acceptance gate. Requirement 5 scales the app and mail workers within the existing Compose deployment. Requirement 6 concerns monitoring and fault tracing.
 
 Course workflow: one Git repository, protected main branch, teammate-reviewed pull requests for every change, and at least one PR per member per requirement. Any member may be questioned about any component (R12 slide 14). Branch protection and participation require repository-host evidence, previously checked in the verification record; per-member participation remains deferred by user instruction.
 

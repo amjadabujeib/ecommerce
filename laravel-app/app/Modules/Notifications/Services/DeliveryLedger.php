@@ -59,7 +59,7 @@ final class DeliveryLedger
             throw new RuntimeException('Delivery lease was lost after processing.');
         }
 
-        return ['action' => 'ack'];
+        return ['action' => 'ack', 'processed' => true];
     }
 
     private function failurePlan(int $attempts, int $generation, string $error, array $history): array

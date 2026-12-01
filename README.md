@@ -150,3 +150,10 @@ The optional [requirement 4 runtime guide](docs/runtime/requirement-4.md) covers
 Teammates can follow [setup and shared-email testing](docs/runtime/teammate-testing.md). It includes a root `.env.example`, fresh Dockerfile builds, separate admin/customer browser sessions and use of the same project Gmail sender without putting credentials in Git.
 
 Fresh production Dockerfile builds and the image-only Gmail/browser recovery demonstration pass; see the [build verification](docs/verification/2026-11-18-clean-image-build.md) for artifact IDs and platform limits.
+
+### Requirement 5: Scalability and load distribution
+
+The [k6 demo guide](docs/runtime/requirement-5.md) shows the 500-request split,
+replica shutdown and recovery, shared application state, and three RabbitMQ
+workers. See the [course checklist](docs/requirements/requirement-5.md) and
+[verification report](docs/verification/requirement-5.md).
