@@ -59,6 +59,15 @@ Pruning removes only old confirmed outbox publications in bounded batches; pendi
 
 The long-running processes omit `--once`. `QUEUE_CONNECTION=sync` is not the delivery mechanism: independent AMQP consumers perform these handlers. Default retries are 5, 30 and 120 seconds after the first failed attempt. See the messaging configuration for bounds/timeouts. An acknowledged retry transfer means the failed work was durably handed off, not that Gmail accepted an email. Quorum retry queues explicitly enable at-least-once dead-lettering and `reject-publish` overflow. Queue arguments cannot safely change in place: drain/back up pending messages before any topology migration requiring recreation.
 
+The setup command also declares a durable `.lease` delay queue for each
+delivery path. If a surviving worker receives an event still leased to a
+different worker, it confirms the handoff to that queue before acknowledging
+the original. RabbitMQ returns it to the work queue after 90 seconds. This
+keeps other work moving and preserves the generation and attempt count.
+When upgrading an existing deployment, run the new `messaging:setup`
+before starting the updated consumers. It adds these queues to the
+existing topology.
+
 ## Interview sequence
 
 1. Open an administrator GUI and a separate customer browser/session. Keep RabbitMQ and the real-time worker running; stop only the mail consumer before creating disposable orders.

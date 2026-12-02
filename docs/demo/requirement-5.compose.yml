@@ -1,0 +1,46 @@
+# Used by verify-requirement-5.mjs with a fresh project and loopback ports.
+x-core: &core
+  image: ${R5_CORE_IMAGE:-localhost/novacart-r5-demo-core:local}
+
+services:
+  app-init: *core
+  app:
+    <<: *core
+    volumes: &fastcgi-fixture
+      - ./docs/demo/requirement-5-fastcgi-fixture.php:/var/www/html/public/r5-fastcgi-fixture.php:ro
+  app-2:
+    <<: *core
+    volumes: *fastcgi-fixture
+  app-3:
+    <<: *core
+    volumes: *fastcgi-fixture
+  scheduler: *core
+  messaging-setup: *core
+  event-relay: *core
+  realtime-worker: *core
+  reverb: *core
+  mail-worker:
+    <<: *core
+    environment: &fixture-mail
+      MAIL_HOST: smtp
+      MAIL_PORT: "2525"
+      MAIL_SCHEME: smtp
+      MAIL_USERNAME: ""
+      MAIL_PASSWORD: ""
+      MAIL_FROM_ADDRESS: sender@example.test
+      MAIL_RECIPIENT_ALLOWLIST: controlled@example.test
+  mail-worker-2:
+    <<: *core
+    environment: *fixture-mail
+  mail-worker-3:
+    <<: *core
+    environment: *fixture-mail
+  smtp:
+    image: docker.io/library/node:22-alpine
+    volumes:
+      - ./docs/demo/smtp-fixture.mjs:/fixture.mjs:ro
+    command: ["node", "/fixture.mjs"]
+  web:
+    image: ${R5_WEB_IMAGE:-localhost/novacart-r5-demo-web:local}
+  inventory:
+    image: ${R5_INVENTORY_IMAGE:-localhost/novacart-r5-demo-inventory:local}

@@ -207,6 +207,34 @@ final class DeliveryTest extends TestCase
         $ledger->prepareReplay($event, 'mail', $generation);
     }
 
+    public function test_redelivery_defers_until_an_active_lease_expires_without_charging_an_attempt(): void
+    {
+        $ledger = new DeliveryLedger;
+        $event = $this->event();
+        $identity = ['event_id' => $event['event_id'], 'handler' => 'mail', 'recipient_id' => $event['customer_id']];
+        DB::table('notification_deliveries')->insert($identity + [
+            'state' => 'processing', 'generation' => 0, 'attempts' => 1,
+            'leased_until' => now()->addSeconds(90), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $sends = 0;
+        $send = function () use (&$sends): void {
+            $sends++;
+        };
+
+        $this->assertSame('defer', $ledger->deliver($event, 'mail', 0, $send)['action']);
+        $this->assertSame(0, $sends);
+        $this->assertDatabaseHas('notification_deliveries', $identity + [
+            'state' => 'processing', 'generation' => 0, 'attempts' => 1,
+        ]);
+
+        $this->travel(91)->seconds();
+        $this->assertSame('ack', $ledger->deliver($event, 'mail', 0, $send)['action']);
+        $this->assertSame(1, $sends);
+        $this->assertDatabaseHas('notification_deliveries', $identity + [
+            'state' => 'succeeded', 'generation' => 0, 'attempts' => 1,
+        ]);
+    }
+
     public function test_broker_replay_cannot_take_over_an_active_delivery_lease(): void
     {
         $ledger = new DeliveryLedger;

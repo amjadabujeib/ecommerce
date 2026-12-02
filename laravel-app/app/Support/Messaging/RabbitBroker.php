@@ -63,14 +63,20 @@ final class RabbitBroker implements MessageBroker
             if ($path === 'realtime') {
                 $channel->queue_bind($queue, config('messaging.exchange'), 'order.status_changed');
             }
+            $this->declareDelayQueue($channel, $queue.'.lease', $queue, config('messaging.lease_seconds'));
             foreach (config('messaging.retry_delays') as $delay) {
-                $channel->queue_declare($queue.'.retry.'.$delay, false, true, false, false, false, new AMQPTable([
-                    'x-queue-type' => 'quorum', 'x-message-ttl' => $delay * 1000,
-                    'x-overflow' => 'reject-publish', 'x-dead-letter-strategy' => 'at-least-once',
-                    'x-dead-letter-exchange' => '', 'x-dead-letter-routing-key' => $queue,
-                ]));
+                $this->declareDelayQueue($channel, $queue.'.retry.'.$delay, $queue, $delay);
             }
         }
+    }
+
+    private function declareDelayQueue(AMQPChannel $channel, string $queue, string $destination, int $seconds): void
+    {
+        $channel->queue_declare($queue, false, true, false, false, false, new AMQPTable([
+            'x-queue-type' => 'quorum', 'x-message-ttl' => $seconds * 1000,
+            'x-overflow' => 'reject-publish', 'x-dead-letter-strategy' => 'at-least-once',
+            'x-dead-letter-exchange' => '', 'x-dead-letter-routing-key' => $destination,
+        ]));
     }
 
     public function publishEvent(array $event): void
@@ -168,7 +174,7 @@ final class RabbitBroker implements MessageBroker
     {
         $this->worker = true;
         $result = [];
-        foreach ([self::queue($path), self::queue($path).'.dlq'] as $queue) {
+        foreach ([self::queue($path), self::queue($path).'.dlq', self::queue($path).'.lease'] as $queue) {
             [, $count, $consumers] = $this->channel()->queue_declare($queue, true);
             $result[] = ['queue' => $queue, 'ready' => $count, 'consumers' => $consumers];
         }

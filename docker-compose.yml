@@ -73,7 +73,9 @@ services:
       target: web
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:80"
+      - target: 80
+        published: "${APP_PORT:-8080}"
+        host_ip: "${APP_BIND_ADDRESS:-}"
     volumes:
       - storage:/var/www/html/storage:ro
     depends_on:

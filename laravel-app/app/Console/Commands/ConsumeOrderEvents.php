@@ -30,7 +30,8 @@ final class ConsumeOrderEvents extends Command
         $backoff = 1;
         do {
             try {
-                $broker->consume($path, function (AMQPMessage $message, int $generation) use ($broker, $ledger, $delivery, $path): void {
+                $worker = config('app.instance') ?: gethostname();
+                $broker->consume($path, function (AMQPMessage $message, int $generation) use ($broker, $ledger, $delivery, $path, $worker): void {
                     try {
                         $event = json_decode($message->getBody(), true, 512, JSON_THROW_ON_ERROR);
                         if (! is_array($event) || $generation < 0) {
@@ -39,29 +40,34 @@ final class ConsumeOrderEvents extends Command
                         EventEnvelope::validate($event);
                     } catch (JsonException|InvalidArgumentException $error) {
                         $broker->publishToQueue(['quarantined_body_base64' => base64_encode($message->getBody())], RabbitBroker::queue($path).'.dlq', 0, ['failure_type' => get_class($error)]);
-                      $plan = $ledger->deliver($event, $path, $generation, fn () => $delivery->{$path}($event));
-                    if ($plan['action'] !== 'ack') {
-                        $destination = RabbitBroker::queue($path).($plan['action'] === 'dlq' ? '.dlq' : '.retry.'.$plan['delay']);
-                        $broker->publishToQueue($event, $destination, $plan['generation'], ['failure_type' => $plan['error_type'], 'failure_history' => json_encode($plan['failure_history'], JSON_THROW_ON_ERROR)]);
-                        $ledger->transferred($event, $path, $generation, $plan);
-                        Log::warning('Order delivery transferred.', ['worker' => config('app.instance') ?: gethostname(), 'event_id' => $event['event_id'], 'path' => $path, 'state' => $plan['action'], 'generation' => $plan['generation'], 'error_type' => $plan['error_type']]);
-                    } else {
-                        Log::info('Order event processed.', ['worker' => config('app.instance') ?: gethostname(), 'path' => $path, 'event_id' => $event['event_id'], 'order_id' => $event['order_id']]);
-                    }
-                    $message->ack();
                         $message->ack();
                         Log::warning('Malformed order event quarantined.', ['path' => $path, 'error_type' => get_class($error)]);
 
                         return;
                     }
                     $plan = $ledger->deliver($event, $path, $generation, fn () => $delivery->{$path}($event));
+                    if ($plan['action'] === 'defer') {
+                        // A surviving worker must stay available for fresh work while the old lease expires.
+                        $broker->publishToQueue($event, RabbitBroker::queue($path).'.lease', $generation);
+                        $message->ack();
+
+                        return;
+                    }
                     if ($plan['action'] !== 'ack') {
                         $destination = RabbitBroker::queue($path).($plan['action'] === 'dlq' ? '.dlq' : '.retry.'.$plan['delay']);
                         $broker->publishToQueue($event, $destination, $plan['generation'], ['failure_type' => $plan['error_type'], 'failure_history' => json_encode($plan['failure_history'], JSON_THROW_ON_ERROR)]);
                         $ledger->transferred($event, $path, $generation, $plan);
-                        Log::warning('Order delivery transferred.', ['event_id' => $event['event_id'], 'path' => $path, 'state' => $plan['action'], 'generation' => $plan['generation'], 'error_type' => $plan['error_type']]);
+                        Log::warning('Order delivery transferred.', ['worker' => $worker, 'event_id' => $event['event_id'], 'path' => $path, 'state' => $plan['action'], 'generation' => $plan['generation'], 'error_type' => $plan['error_type']]);
                     }
                     $message->ack();
+                    if ($plan['processed'] ?? false) {
+                        Log::info('Order event processed.', [
+                            'worker' => $worker,
+                            'path' => $path,
+                            'event_id' => $event['event_id'],
+                            'order_id' => $event['order_id'],
+                        ]);
+                    }
                 }, (bool) $this->option('once'));
                 $backoff = 1;
             } catch (Throwable $error) {
