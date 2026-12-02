@@ -60,3 +60,20 @@ The module architecture guard and **157 Laravel tests with 742 assertions**
 passed. Live SMTP interrupted the message before provider acceptance. A crash
 after provider acceptance and before updating the ledger can still produce a
 duplicate.
+
+## Write failover before dispatch
+
+A disposable FastCGI fixture selected a closed port first with a healthy
+PHP-FPM backup. The previous configuration returned HTTP 502 on the first
+PUT. The updated configuration selected the backup and returned HTTP 200.
+The PHP fixture received the original PUT method and exact request body.
+
+In the full rerun, all 500 load requests succeeded, split **178 / 162 / 160**.
+The verifier sent the authenticated status update immediately after stopping
+one replica, and the owner received the WebSocket update. Both survivors
+served 413 k6 requests during the confirmed outage. The interrupted mail
+delivery recovered while its original worker stayed down.
+
+After PHP received a request and lost its response, PUT and DELETE still
+returned HTTP 502 with one dispatch each. GET returned HTTP 200 with two
+dispatches.

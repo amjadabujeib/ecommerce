@@ -53,13 +53,16 @@ successful one-shot as a container that has to stay running.
    The killed worker is restored after the test.
 4. **Failover.** k6 starts steady traffic and the verifier waits to see all
    three apps serving requests. It stops `app-2` and confirms that both
-   survivors keep serving, with zero failed requests and an authenticated
-   admin status change delivered to the owner over WebSocket. After restart,
-   k6 confirms the restored replica serves requests again.
+   survivors keep serving, with zero failed requests. The verifier sends
+   an authenticated admin status change immediately after the stop and
+   checks delivery to the owner over WebSocket. After restart, k6 confirms
+   the restored replica serves requests again.
 5. **Lost responses.** A disposable FastCGI fixture records that PHP received
    each request and terminates the first handler before returning a response.
    GET is retried and returns 200. PUT and DELETE return the JSON 502
-   response and each reaches PHP once.
+   response and each reaches PHP once. A gateway failure before Nginx
+   sends any FastCGI bytes lets Nginx select another peer once with the
+   original method and body.
 6. **Before and after.** Explain the failures and corresponding results in the
    [verification report](../verification/requirement-5.md).
 

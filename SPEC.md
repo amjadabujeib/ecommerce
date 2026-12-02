@@ -396,10 +396,11 @@ defers redeliveries that still have an active SQL lease using the durable
 generation, and attempt count. Surviving workers can process fresh events
 while a killed worker’s lease expires.
 
-Nginx dispatches mutations to at most one PHP-FPM replica. GET and HEAD
-retain upstream failover. If the connection drops after a mutation was sent,
-the client receives a gateway error and the operation’s outcome can be
-ambiguous.
+Nginx dispatches mutations to at most one PHP-FPM replica. After a gateway
+failure with zero upstream bytes sent, it can select a peer once more
+with the original method and body. GET and HEAD retain upstream failover.
+If the connection drops after a mutation was sent, the client receives
+a gateway error and the operation’s outcome can be ambiguous.
 
 The [demo guide](docs/runtime/requirement-5.md) and
 [verification report](docs/verification/requirement-5.md) record the executable

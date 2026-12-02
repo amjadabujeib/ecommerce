@@ -128,13 +128,13 @@ async function checkFailover(probe) {
             await stop();
             const stoppedAt = Date.now();
             assert.ok(!ended, 'k6 completed before app-2 stopped.');
-            await waitFor('k6 did not reach both surviving apps before the authenticated write.', async () => {
+            await probe();
+            await waitFor('k6 did not reach both surviving apps.', async () => {
                 const seen = new Set((await readPoints(path))
                     .filter(row => Date.parse(row.data.time) > stoppedAt)
                     .map(row => row.data.tags.replica));
                 return seen.has('app-1') && seen.has('app-3');
             });
-            await probe();
             await traffic;
             const window = (await readPoints(path)).filter(row => Date.parse(row.data.time) > stoppedAt);
             const split = Object.fromEntries(replicas.map(name => [name, window.filter(row => row.data.tags.replica === name).length]));
