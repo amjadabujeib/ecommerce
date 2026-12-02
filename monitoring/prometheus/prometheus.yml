@@ -1,0 +1,34 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  scrape_timeout: 4s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: novacart-core
+    static_configs:
+      - targets: ["web:9110"]
+        labels: {replica: app-1}
+      - targets: ["web:9110"]
+        labels: {replica: app-2}
+      - targets: ["web:9110"]
+        labels: {replica: app-3}
+    relabel_configs:
+      - source_labels: [replica]
+        target_label: __metrics_path__
+        replacement: /$1
+
+  - job_name: novacart-edge
+    metrics_path: /edge
+    static_configs:
+      - targets: ["web:9110"]
+
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      vhost: [novacart]
+      family: [queue_coarse_metrics]
+    static_configs:
+      - targets: ["rabbitmq:15692"]

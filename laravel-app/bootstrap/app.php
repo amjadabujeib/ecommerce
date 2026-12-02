@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\InstanceIdentity;
+use App\Http\Middleware\ObserveRequest;
 use App\Http\Middleware\ReadConsistency;
 use App\Http\Middleware\SecurityHeaders;
 use App\Modules\Inventory\Exceptions\InventoryUnavailableException;
@@ -32,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(ObserveRequest::class);
         $middleware->append(SecurityHeaders::class);
         $middleware->append(InstanceIdentity::class);
         $middleware->append(ReadConsistency::class);

@@ -6,6 +6,7 @@ use App\Modules\Notifications\Services\DeliveryLedger;
 use App\Modules\Notifications\Services\OrderEventDelivery;
 use App\Support\Messaging\EventEnvelope;
 use App\Support\Messaging\RabbitBroker;
+use App\Support\Observability\Telemetry;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -45,22 +46,45 @@ final class ConsumeOrderEvents extends Command
 
                         return;
                     }
-                    $plan = $ledger->deliver($event, $path, $generation, fn () => $delivery->{$path}($event));
-                    if ($plan['action'] === 'defer') {
-                        // A surviving worker must stay available for fresh work while the old lease expires.
-                        $broker->publishToQueue($event, RabbitBroker::queue($path).'.lease', $generation);
-                        $message->ack();
+                    $id = $event['correlation_id'] ?? strtolower($event['event_id']);
+                    $fields = [
+                        'event_id' => $event['event_id'],
+                        'order_id' => $event['order_id'],
+                        'handler' => $path,
+                        'generation' => $generation,
+                    ];
+                    $stage = 'deliver';
+                    try {
+                        $plan = $ledger->deliver($event, $path, $generation, fn () => $delivery->{$path}($event));
+                        if ($plan['action'] === 'defer') {
+                            // Keep surviving workers available while the old lease expires.
+                            $stage = 'publish_lease';
+                            $broker->publishToQueue($event, RabbitBroker::queue($path).'.lease', $generation);
+                        } elseif ($plan['action'] !== 'ack') {
+                            $stage = 'publish_transfer';
+                            $destination = RabbitBroker::queue($path).($plan['action'] === 'dlq' ? '.dlq' : '.retry.'.$plan['delay']);
+                            $broker->publishToQueue($event, $destination, $plan['generation'], ['failure_type' => $plan['error_type'], 'failure_history' => json_encode($plan['failure_history'], JSON_THROW_ON_ERROR)]);
+                            $stage = 'record_transfer';
+                            $ledger->transferred($event, $path, $generation, $plan);
+                            Telemetry::record('worker.transferred', [
+                                'state' => $plan['action'],
+                                'error_type' => $plan['error_type'],
+                                'source_generation' => $generation,
+                                'generation' => $plan['generation'],
+                            ] + $fields, $id);
+                            Log::warning('Order delivery transferred.', ['worker' => $worker, 'event_id' => $event['event_id'], 'path' => $path, 'state' => $plan['action'], 'generation' => $plan['generation'], 'error_type' => $plan['error_type']]);
+                        }
 
-                        return;
+                        $stage = 'acknowledge';
+                        $message->ack();
+                    } catch (Throwable $error) {
+                        Telemetry::record('worker.failed', ['stage' => $stage, 'error_type' => get_class($error)] + $fields, $id);
+                        throw $error;
                     }
-                    if ($plan['action'] !== 'ack') {
-                        $destination = RabbitBroker::queue($path).($plan['action'] === 'dlq' ? '.dlq' : '.retry.'.$plan['delay']);
-                        $broker->publishToQueue($event, $destination, $plan['generation'], ['failure_type' => $plan['error_type'], 'failure_history' => json_encode($plan['failure_history'], JSON_THROW_ON_ERROR)]);
-                        $ledger->transferred($event, $path, $generation, $plan);
-                        Log::warning('Order delivery transferred.', ['worker' => $worker, 'event_id' => $event['event_id'], 'path' => $path, 'state' => $plan['action'], 'generation' => $plan['generation'], 'error_type' => $plan['error_type']]);
-                    }
-                    $message->ack();
-                    if ($plan['processed'] ?? false) {
+                    if ($plan['action'] === 'defer') {
+                        Telemetry::record('worker.deferred', $fields, $id);
+                    } elseif ($plan['processed'] ?? false) {
+                        Telemetry::record('worker.processed', $fields, $id);
                         Log::info('Order event processed.', [
                             'worker' => $worker,
                             'path' => $path,

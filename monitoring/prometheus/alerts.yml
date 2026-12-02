@@ -1,0 +1,23 @@
+groups:
+  - name: novacart
+    rules:
+      - alert: NovaCartQueueBacklog
+        expr: rabbitmq_detailed_queue_messages_ready{queue=~"novacart[.](mail|realtime)[.]v1"} >= 3
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.queue }} has at least three waiting messages"
+      - alert: NovaCartHighServerErrorRate
+        expr: |
+          (
+            sum(rate(novacart_edge_http_responses_total{status_class="5xx"}[1m]))
+              / clamp_min(sum(rate(novacart_edge_http_responses_total[1m])), 0.001) >= 0.10
+          )
+          and
+          sum(increase(novacart_edge_http_responses_total{status_class="5xx"}[1m])) >= 3
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Client-facing HTTP 5xx rate is at least 10% with repeated failures"

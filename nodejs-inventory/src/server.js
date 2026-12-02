@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import grpc from '@grpc/grpc-js';
 import protoLoader from '@grpc/proto-loader';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -43,7 +44,10 @@ export function createServer({ inventory, artificialDelayMs = 0, log = defaultLo
    * @param {(request: any) => Promise<any>} handler
    */
   const unary = (method, handler) => async (call, callback) => {
-    const started = Date.now();
+    const started = performance.now();
+    const [incoming] = call.metadata.get('x-correlation-id');
+    const correlation_id = typeof incoming === 'string' && UUID.test(incoming) ? incoming.toLowerCase() : randomUUID();
+    const context = { event: 'inventory.request', correlation_id, method };
 
     try {
       if (artificialDelayMs > 0) {
@@ -51,16 +55,16 @@ export function createServer({ inventory, artificialDelayMs = 0, log = defaultLo
       }
 
       const response = await handler(call.request);
-      log({ method, ms: Date.now() - started, outcome: response.status ?? 'OK' });
+      log({ ...context, duration_ms: Math.round(performance.now() - started), grpc_status: grpc.status.OK, outcome: response.status ?? 'OK' });
       callback(null, response);
     } catch (error) {
       const status = (error instanceof InvalidArgument || error instanceof ReservationConflict)
         ? grpc.status.INVALID_ARGUMENT
         : grpc.status.INTERNAL;
-      log({ method, ms: Date.now() - started, outcome: grpc.status[status], error: error.message });
+      log({ ...context, duration_ms: Math.round(performance.now() - started), grpc_status: status, outcome: grpc.status[status] });
       callback({
         code: status,
-        // Internal details stay in the log; the caller gets a generic message.
+        // Internal details are excluded from both logs and responses.
         details: status === grpc.status.INTERNAL ? 'Internal inventory error' : error.message,
       });
     }
@@ -146,5 +150,5 @@ function reservationIdOf(request) {
 }
 
 function defaultLog(entry) {
-  console.log(JSON.stringify({ time: new Date().toISOString(), ...entry }));
+  console.log(JSON.stringify({ time: new Date().toISOString(), service: 'inventory', ...entry }));
 }

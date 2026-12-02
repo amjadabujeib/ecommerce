@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\Observability\SafeLogFields;
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -102,6 +104,14 @@ return [
             'processors' => [PsrLogMessageProcessor::class],
         ],
 
+        'observability' => [
+            'driver' => 'monolog',
+            'handler' => StreamHandler::class,
+            'handler_with' => ['stream' => 'php://stderr'],
+            'formatter' => JsonFormatter::class,
+            'processors' => [SafeLogFields::class],
+        ],
+
         'stderr' => [
             'driver' => 'monolog',
             'level' => env('LOG_LEVEL', 'debug'),
@@ -132,7 +142,7 @@ return [
         ],
 
         'emergency' => [
-            'path' => storage_path('logs/laravel.log'),
+            'path' => env('OBSERVABILITY_ENABLED', false) ? '/dev/null' : storage_path('logs/laravel.log'),
         ],
 
     ],

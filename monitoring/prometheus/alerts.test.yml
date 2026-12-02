@@ -1,0 +1,52 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 5s
+
+tests:
+  - name: Main queue backlog waits for the hold period and resolves when drained
+    interval: 5s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{queue="novacart.mail.v1"}'
+        values: '0 0 3 3 3 3 3 3 0'
+      - series: 'rabbitmq_detailed_queue_messages_ready{queue="novacart.mail.v1.retry.5"}'
+        values: '20+0x8'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: NovaCartQueueBacklog
+        exp_alerts: []
+      - eval_time: 25s
+        alertname: NovaCartQueueBacklog
+        exp_alerts:
+          - exp_labels: {queue: novacart.mail.v1, severity: warning}
+            exp_annotations:
+              summary: "novacart.mail.v1 has at least three waiting messages"
+      - eval_time: 40s
+        alertname: NovaCartQueueBacklog
+        exp_alerts: []
+
+  - name: A lone error on a quiet service does not page
+    interval: 5s
+    input_series:
+      - series: 'novacart_edge_http_responses_total{status_class="2xx"}'
+        values: '0+0x12'
+      - series: 'novacart_edge_http_responses_total{status_class="5xx"}'
+        values: '0 0 1+0x10'
+    alert_rule_test:
+      - eval_time: 50s
+        alertname: NovaCartHighServerErrorRate
+        exp_alerts: []
+
+  - name: A sustained error rate with repeated failures fires
+    interval: 5s
+    input_series:
+      - series: 'novacart_edge_http_responses_total{status_class="2xx"}'
+        values: '0+4x14'
+      - series: 'novacart_edge_http_responses_total{status_class="5xx"}'
+        values: '0+2x14'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: NovaCartHighServerErrorRate
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Client-facing HTTP 5xx rate is at least 10% with repeated failures"

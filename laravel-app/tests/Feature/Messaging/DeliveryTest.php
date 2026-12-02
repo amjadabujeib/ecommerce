@@ -8,6 +8,8 @@ use App\Modules\Notifications\Services\OrderEventDelivery;
 use App\Modules\Users\Models\User;
 use App\Support\Messaging\MessageBroker;
 use App\Support\Messaging\Outbox;
+use App\Support\Observability\Correlation;
+use App\Support\Observability\SafeLogFields;
 use Illuminate\Contracts\Broadcasting\Factory as Broadcasters;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -76,6 +78,21 @@ final class DeliveryTest extends TestCase
         }
         $this->assertSame(0, $outbox->publishPending());
         $this->assertDatabaseCount('message_outbox', 0);
+    }
+
+    public function test_the_outbox_persists_the_checkout_correlation_id(): void
+    {
+        config(['observability.enabled' => true]);
+        $event = $this->event();
+        $id = 'a56edbab-09de-4a2d-b2e1-17b9f1e4ff98';
+        Correlation::within($id, fn () =>
+            DB::transaction(fn () => app(Outbox::class)->record($event)));
+
+        $payload = DB::table('message_outbox')->where('event_id', $event['event_id'])->value('payload');
+        $this->assertSame($id, json_decode($payload, true, flags: JSON_THROW_ON_ERROR)['correlation_id']);
+        $processors = app('log')->channel('observability')->getLogger()->getProcessors();
+        $this->assertContains(SafeLogFields::class, array_map(get_class(...), array_filter($processors, is_object(...))));
+        $this->assertNull(Correlation::current());
     }
 
     public function test_successful_delivery_is_not_repeated_for_broker_redelivery(): void

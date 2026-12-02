@@ -2,12 +2,15 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\ObserveRequest;
 use App\Support\Database\RoutedPostgresConnection;
 use App\Support\ReadRouter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Connection;
 use Illuminate\Database\PostgresConnection;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -33,6 +36,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if (config('observability.enabled')) {
+            Event::listen(RequestHandled::class, [ObserveRequest::class, 'finished']);
+        }
+
         RateLimiter::for('api', fn (Request $request): Limit => app()->environment('testing') && config('performance.load_testing')
             ? Limit::none()
             : Limit::perMinute(60)

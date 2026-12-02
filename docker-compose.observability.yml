@@ -1,0 +1,67 @@
+# Apply after the base, performance, real-time and scale overlays.
+x-observed-core: &observed-core
+  environment:
+    OBSERVABILITY_ENABLED: "true"
+    LOG_CHANNEL: observability
+  volumes:
+    - ./monitoring/php-fpm.conf:/usr/local/etc/php-fpm.d/zzz-observability.conf:ro
+
+x-observed-worker: &observed-worker
+  environment:
+    OBSERVABILITY_ENABLED: "true"
+    LOG_CHANNEL: observability
+
+services:
+  app: *observed-core
+  app-2: *observed-core
+  app-3: *observed-core
+  app-init: *observed-worker
+  scheduler: *observed-worker
+  messaging-setup: *observed-worker
+  event-relay: *observed-worker
+  realtime-worker: *observed-worker
+  mail-worker: *observed-worker
+  mail-worker-2: *observed-worker
+  mail-worker-3: *observed-worker
+  reverb: *observed-worker
+  web:
+    command: ["nginx", "-g", "load_module /usr/lib/nginx/modules/ngx_http_js_module.so; daemon off;"]
+    volumes:
+      - ./monitoring/nginx/observability.conf:/etc/nginx/conf.d/02-observability.conf:ro
+      - ./monitoring/nginx/edge-metrics.js:/etc/nginx/novacart/edge-metrics.js:ro
+      - ./monitoring/nginx/public-logging.conf:/etc/nginx/novacart/public-logging.conf:ro
+  rabbitmq:
+    volumes:
+      - ./monitoring/rabbitmq-plugins:/etc/rabbitmq/enabled_plugins:ro
+  prometheus:
+    image: docker.io/prom/prometheus@sha256:dc30314819e04a1a3d18d0b37eaa9c8e4e18f33f026e3e2d81bf127c7cddcd55
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - prometheus-data:/prometheus
+      - ./monitoring/prometheus:/etc/prometheus:ro
+  grafana:
+    image: docker.io/grafana/grafana@sha256:a45386a814ade9c424af2d635f4f195b97a313d674febd546db7b69a0a7f9aea
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set a local Grafana administrator password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/novacart/dashboards:ro
+
+volumes:
+  prometheus-data:
+  grafana-data:
