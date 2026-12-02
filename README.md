@@ -157,3 +157,11 @@ The [k6 demo guide](docs/runtime/requirement-5.md) shows the 500-request split,
 replica shutdown and recovery, shared application state, and three RabbitMQ
 workers. See the [course checklist](docs/requirements/requirement-5.md) and
 [verification report](docs/verification/requirement-5.md).
+
+### Requirement 6: Monitoring and observability
+
+The [evaluation demo](docs/runtime/requirement-6.md) runs k6 against the scaled
+stack, shows Prometheus metrics in Grafana, fires both alert rules through
+isolated service outages, and follows a checkout using one correlation ID.
+See the [course checklist](docs/requirements/requirement-6.md) and
+[verification results](docs/verification/requirement-6.md).

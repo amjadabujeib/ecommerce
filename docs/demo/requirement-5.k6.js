@@ -9,18 +9,20 @@ if (!/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(base)) {
 
 const replicas = ['app-1', 'app-2', 'app-3'];
 const phase = __ENV.R5_PHASE || 'distribution';
+const sustained = { executor: 'constant-arrival-rate', rate: 12, timeUnit: '1s', duration: '35s', preAllocatedVUs: 16 };
 const workloads = {
     distribution: { executor: 'shared-iterations', vus: 20, iterations: 500, maxDuration: '40s' },
-    failover: { executor: 'constant-arrival-rate', rate: 12, timeUnit: '1s', duration: '35s', preAllocatedVUs: 16 },
+    failover: sustained,
+    monitoring: sustained,
     recovered: { executor: 'shared-iterations', vus: 8, iterations: 48, maxDuration: '20s' },
 };
-if (!Object.hasOwn(workloads, phase)) throw new Error('Use distribution, failover or recovered for R5_PHASE.');
+if (!Object.hasOwn(workloads, phase)) throw new Error('Use distribution, failover, monitoring or recovered for R5_PHASE.');
 
 const responses = new Counter('replica_responses');
 const thresholds = {
     checks: ['rate==1'],
     http_req_failed: ['rate==0'],
-    ...(phase === 'failover'
+    ...(workloads[phase].executor === 'constant-arrival-rate'
         ? { dropped_iterations: ['count==0'] }
         : { iterations: [`count==${workloads[phase].iterations}`] }),
     ...Object.fromEntries(replicas.map(replica => [`replica_responses{replica:${replica}}`, ['count>0']])),

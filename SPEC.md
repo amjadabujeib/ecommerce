@@ -12,10 +12,11 @@ Source presentations, converted slide by slide into English:
 - [Requirement 3](docs/requirements/requirement-3.md): 12 slides; abbreviated below as **R3**.
 - [Requirement 4](docs/requirements/requirement-4.md): 12 slides; abbreviated below as **R4**, supplemented by the [interview checklist image conversion](docs/requirements/requirement-4-interview.md).
 - [Requirement 5](docs/requirements/requirement-5.md): 11 slides and the evaluation checklist.
+- [Requirement 6](docs/requirements/requirement-6.md): 11 slides and the evaluation checklist.
 
 The presentations govern course obligations. This file governs the repository's chosen implementation of those obligations. README descriptions, collection assertions, comments, and example scripts are supporting evidence, not proof of correctness. When they disagree, reconcile them explicitly rather than silently changing the course scope.
 
-**Current priority:** requirements 1–3 have local technical verification, including the cache/routing corrections in commit `3bc965a` and [the latest verification report](docs/verification/2026-11-17-cache-routing.md). Shared review, merge/deployment and per-member course participation remain separate from local technical evidence. Requirement 4 now has implementation, automated verification, real Gmail inbox receipt and a visible two-browser demonstration (see section 7); clean production-image build and shared course/team sign-off remain separate. Requirement 5 implementation and verification are described in section 8. Requirement 6 is the next milestone.
+**Current priority:** requirements 1–3 have local technical verification, including the cache/routing corrections in commit `3bc965a` and [the latest verification report](docs/verification/2026-11-17-cache-routing.md). Shared review, merge/deployment and per-member course participation remain separate from local technical evidence. Requirement 4 now has implementation, automated verification, real Gmail inbox receipt and a visible two-browser demonstration (see section 7); clean production-image build and shared course/team sign-off remain separate. Requirement 5 implementation and verification are described in section 8. Requirement 6 implementation and acceptance are described in section 9.
 
 ## 2. Course requirements and acceptance criteria
 
@@ -407,7 +408,44 @@ The [demo guide](docs/runtime/requirement-5.md) and
 checks and their results. Local SMTP is used for isolated worker verification.
 Requirement 4’s existing real-mail demonstration covers external inbox delivery.
 
-## 9. Scope and team workflow
+## 9. Requirement 6 — monitoring and observability
+
+The [evaluation checklist](docs/requirements/requirement-6.md) requires
+Prometheus and Grafana, at least two alerts, structured JSON logs, and one
+correlation ID through Laravel, gRPC inventory, RabbitMQ and the worker.
+Demonstrate the dashboard under load, an alert firing after a service stops,
+and a single checkout from start to finish.
+
+The [optional observability overlay](docker-compose.observability.yml) adds
+Prometheus and Grafana to the three-replica deployment. Prometheus scrapes
+each PHP-FPM replica independently through an internal Nginx listener and
+collects RabbitMQ queue metrics through the broker plugin. Per-replica HTTP
+counters and cumulative latency buckets have fixed label sets and are updated
+on isolated container storage after PHP-FPM sends the response. A busy lock
+skips the sample and records the missed update. The monitoring UIs bind to loopback
+by default. The dashboard reports request distribution, p95 handling time,
+client-facing 5xx rates, queue depth, alert state, and target health. Nginx
+counts each final public response by status class at access-log time. The
+5xx panel and alert use that counter, so gateway failures remain visible when
+all PHP-FPM targets are unavailable.
+
+Laravel assigns a server-generated UUID. The gRPC gateway sends it as
+metadata and records a bounded result. The outbox persists it as an optional
+property on its existing event envelope. Confirmed publication and worker
+processing retain the same ID through retry and deferred delivery. Durable
+reservation intents also store the ID for scheduled inventory compensation.
+The observability log channel restricts emitted fields and messages. Worker
+failures during delivery, transfer or acknowledgement retain the order and
+event IDs, failure stage, normalized handler and exception class. Retry
+transfers record both the source generation and the published generation. User
+credentials, application secrets, raw request input and raw exception
+messages are omitted.
+
+The [runtime guide](docs/runtime/requirement-6.md) explains the alert
+thresholds and runnable evaluation. [Verification results](docs/verification/requirement-6.md)
+record both alert demonstrations and a real checkout trace.
+
+## 10. Scope and team workflow
 
 Requirements 1–2 exclude payment providers, frontend visual polish, discounts/reviews/shipping integrations, and requirement 3 optimizations. Basic Notifications remains a required module; asynchronous/real-time delivery is implemented in the optional requirement 4 stack, with its local external-email/browser demonstration verified; shared course sign-off remains separate. Requirement 4 explicitly requires RabbitMQ; the WebSocket server and external mail vendor are choices subject to its acceptance gate. Requirement 5 scales the app and mail workers within the existing Compose deployment. Requirement 6 concerns monitoring and fault tracing.
 

@@ -4,6 +4,7 @@ namespace App\Modules\Orders\Services;
 
 use App\Modules\Inventory\Contracts\InventoryGateway;
 use App\Modules\Orders\Models\Order;
+use App\Support\Observability\Correlation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -16,7 +17,8 @@ final class ReservationRecovery
     public function begin(string $id): void
     {
         DB::table('checkout_reservations')->insert([
-            'id' => $id, 'state' => 'pending', 'created_at' => now(), 'updated_at' => now(),
+            'id' => $id, 'state' => 'pending', 'correlation_id' => Correlation::current(),
+            'created_at' => now(), 'updated_at' => now(),
         ]);
     }
 
@@ -72,7 +74,7 @@ final class ReservationRecovery
             ->where('created_at', '<=', now()->subMinutes(5))->orderBy('id')
             ->chunkById(100, function ($intents) use (&$recovered): void {
                 foreach ($intents as $intent) {
-                    $recovered += (int) $this->release($intent->id);
+                    $recovered += (int) Correlation::within($intent->correlation_id, fn () => $this->release($intent->id));
                 }
             });
 

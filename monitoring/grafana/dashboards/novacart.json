@@ -1,0 +1,271 @@
+{
+  "uid": "novacart-overview",
+  "title": "NovaCart overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-2m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requests per replica",
+      "description": "Number of HTTP requests handled by each Laravel replica over the previous minute.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "novacart-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (replica) (increase(novacart_http_requests_total[1m]))",
+          "legendFormat": "{{replica}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "p95 response time",
+      "description": "95th percentile of Laravel request handling time per replica.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "novacart-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, replica) (rate(novacart_http_request_duration_seconds_bucket[1m])))",
+          "legendFormat": "{{replica}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Server errors",
+      "description": "Final HTTP 5xx responses per second at Nginx, including gateway failures.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "novacart-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(novacart_edge_http_responses_total{status_class=\"5xx\"}[1m]))",
+          "legendFormat": "Client-facing 5xx",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "RabbitMQ queue depth",
+      "description": "Ready plus unacknowledged messages on both main queues, plus totals by kind for the supporting queues.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "novacart-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_detailed_queue_messages{queue=~\"novacart[.](mail|realtime)[.]v1\"}",
+          "legendFormat": "{{queue}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rabbitmq_detailed_queue_messages{queue=~\"novacart[.].+[.]retry[.].+\"})",
+          "legendFormat": "Retry queues",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rabbitmq_detailed_queue_messages{queue=~\"novacart[.].+[.]lease\"})",
+          "legendFormat": "Lease queues",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rabbitmq_detailed_queue_messages{queue=~\"novacart[.].+[.]dlq\"})",
+          "legendFormat": "Dead-letter queues",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Firing alerts",
+      "description": "One indicates that the rule is firing. Zero indicates that it is inactive or pending.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "novacart-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(ALERTS{alertstate=\"firing\",alertname=\"NovaCartQueueBacklog\"}) or vector(0)",
+          "legendFormat": "Queue backlog",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max(ALERTS{alertstate=\"firing\",alertname=\"NovaCartHighServerErrorRate\"}) or vector(0)",
+          "legendFormat": "Server error rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Scrape health",
+      "description": "One means the target is reachable.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "novacart-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"novacart-core\"}",
+          "legendFormat": "{{replica}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "up{job=\"rabbitmq\"}",
+          "legendFormat": "RabbitMQ",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "up{job=\"novacart-edge\"}",
+          "legendFormat": "Nginx edge",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "novacart-prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}

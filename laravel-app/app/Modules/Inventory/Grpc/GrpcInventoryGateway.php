@@ -17,6 +17,8 @@ use App\Modules\Inventory\Grpc\Proto\ReserveRequest;
 use App\Modules\Inventory\Grpc\Proto\ReserveResponse;
 use App\Modules\Inventory\Grpc\Proto\SetStockRequest;
 use App\Modules\Inventory\Grpc\Proto\SetStockResponse;
+use App\Support\Observability\Correlation;
+use App\Support\Observability\Telemetry;
 use Closure;
 use Google\Protobuf\Internal\Message;
 use Illuminate\Support\Facades\Log;
@@ -129,17 +131,23 @@ final class GrpcInventoryGateway implements InventoryGateway
      */
     private function call(string $method, Message $request): Message
     {
+        $id = Telemetry::enabled() ? Correlation::current() : null;
+        $metadata = $id === null ? [] : [Correlation::METADATA => [$id]];
+        $started = hrtime(true);
         try {
             [$response, $status] = $this->client()
-                ->{$method}($request, [], ['timeout' => $this->timeoutMs * 1000])
+                ->{$method}($request, $metadata, ['timeout' => $this->timeoutMs * 1000])
                 ->wait();
-        } catch (InventoryUnavailableException $exception) {
-            throw $exception;
         } catch (Throwable $exception) {
+            $this->recordCall($method, $started, 2, $id);
+            if ($exception instanceof InventoryUnavailableException) {
+                throw $exception;
+            }
             throw $this->unavailable($method, $exception->getMessage(), $exception);
         }
 
         $code = (int) $status->code;
+        $this->recordCall($method, $started, $code, $id);
 
         if ($code === self::STATUS_OK && $response instanceof Message) {
             return $response;
@@ -154,6 +162,15 @@ final class GrpcInventoryGateway implements InventoryGateway
             : "gRPC status {$code}: {$status->details}";
 
         throw $this->unavailable($method, $reason);
+    }
+
+    private function recordCall(string $method, int $started, int $status, ?string $id): void
+    {
+        Telemetry::record('inventory.rpc', [
+            'method' => $method,
+            'grpc_status' => $status,
+            'duration_ms' => (int) round((hrtime(true) - $started) / 1e6),
+        ], $id);
     }
 
     private function client(): InventoryServiceClient

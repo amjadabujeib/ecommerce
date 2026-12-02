@@ -2,6 +2,7 @@
 
 namespace App\Support\Messaging;
 
+use App\Support\Observability\Correlation;
 use InvalidArgumentException;
 
 final class EventEnvelope
@@ -12,6 +13,7 @@ final class EventEnvelope
             || ! in_array($event['type'] ?? null, ['order.created', 'order.status_changed'], true)
             || ! is_string($event['event_id'] ?? null)
             || ! preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i', $event['event_id'])
+            || (array_key_exists('correlation_id', $event) && ! Correlation::valid($event['correlation_id']))
             || ! is_int($event['order_id'] ?? null) || $event['order_id'] < 1
             || ! is_int($event['customer_id'] ?? null) || $event['customer_id'] < 1
             || ! is_int($event['order_revision'] ?? null) || $event['order_revision'] < 1

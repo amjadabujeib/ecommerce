@@ -2,6 +2,8 @@
 
 namespace App\Support\Messaging;
 
+use App\Support\Observability\Correlation;
+use App\Support\Observability\Telemetry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -16,6 +18,9 @@ final class Outbox
     {
         if (DB::connection()->transactionLevel() < 1) {
             throw new LogicException('Order events must be recorded inside the order transaction.');
+        }
+        if (Telemetry::enabled() && ($id = Correlation::current()) !== null) {
+            $event['correlation_id'] = $id;
         }
         EventEnvelope::validate($event);
         DB::table('message_outbox')->insert([
@@ -57,10 +62,18 @@ final class Outbox
                     break;
                 }
                 $owned = fn () => DB::table('message_outbox')->where('event_id', $row->event_id)->where('lease_token', $row->lease_token);
+                $event = [];
                 try {
-                    $this->broker->publishEvent(json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR));
+                    $event = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+                    $this->broker->publishEvent($event);
+                    Telemetry::record('rabbitmq.published', ['event_id' => $row->event_id, 'order_id' => $event['order_id']], $event['correlation_id'] ?? strtolower($row->event_id));
                     $published += $owned()->update(['published_at' => now(), 'leased_until' => null, 'lease_token' => null, 'last_error' => null, 'updated_at' => now()]);
                 } catch (Throwable $error) {
+                    Telemetry::record('rabbitmq.publication_failed', [
+                        'event_id' => $row->event_id,
+                        'order_id' => $event['order_id'] ?? null,
+                        'error_type' => get_class($error),
+                    ], $event['correlation_id'] ?? strtolower($row->event_id));
                     $owned()->update(['leased_until' => null, 'lease_token' => null, 'next_attempt_at' => now()->addSeconds(min(60, 2 ** min(6, $row->attempts))), 'last_error' => get_class($error), 'updated_at' => now()]);
                     Log::warning('Order event publication remains pending.', ['event_id' => $row->event_id, 'error_type' => get_class($error)]);
                     break;
