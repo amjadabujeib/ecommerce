@@ -8,59 +8,76 @@ use Throwable;
 
 final class SafeLogFields implements ProcessorInterface
 {
-    private const EVENTS = [
-        'http.request', 'http.metrics_unavailable', 'inventory.rpc',
-        'rabbitmq.published', 'rabbitmq.publication_failed', 'worker.processed',
-        'worker.deferred', 'worker.transferred', 'worker.failed',
-        'Order event processed.', 'Order delivery transferred.',
-        'Malformed order event quarantined.', 'Notification consumer reconnecting.',
-    ];
+    private const REDACTED = '[REDACTED]';
+
+    private const SENSITIVE_SUFFIX = '(?:password(?:[-_]?confirmation)?|passwd|passphrase|secret(?:[-_]?key)?|token'
+        .'|(?:api|app|private|signing|access|client)[-_]?key|authorization|cookie|credentials?'
+        .'|session[-_]?id|dsn|body|query[-_]?string|bindings|sql)';
 
     public function __invoke(LogRecord $record): LogRecord
     {
-        $input = $record->context;
-        $fields = [];
-        foreach (['status', 'grpc_status', 'duration_ms', 'order_id', 'generation', 'source_generation'] as $key) {
-            if (is_int($input[$key] ?? null) && $input[$key] >= 0) {
-                $fields[$key] = $input[$key];
+        $context = $record->context;
+        $message = $record->message;
+        $exception = $context['exception'] ?? null;
+
+        if ($exception instanceof Throwable) {
+            if ($message === $exception->getMessage()) {
+                $message = $exception::class;
             }
+            unset($context['exception']);
+            $context['exception_type'] = $exception::class;
         }
-        foreach (['correlation_id', 'event_id'] as $key) {
-            if (Correlation::valid($input[$key] ?? null)) {
-                $fields[$key] = $input[$key];
-            }
-        }
-        // Values are constructed by the application, never copied from HTTP input.
-        foreach (['instance', 'route'] as $key) {
-            if (is_string($input[$key] ?? null) && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D', $input[$key])) {
-                $fields[$key] = $input[$key];
-            }
-        }
-        foreach ([
-            'method' => ['GetStock', 'SetStock', 'Reserve', 'Release'],
-            'state' => ['retry', 'dlq'],
-            'stage' => ['deliver', 'publish_lease', 'publish_transfer', 'record_transfer', 'acknowledge'],
-        ] as $key => $allowed) {
-            if (in_array($input[$key] ?? null, $allowed, true)) {
-                $fields[$key] = $input[$key];
-            }
-        }
-        $handler = $input['handler'] ?? $input['path'] ?? null;
-        if (in_array($handler, ['mail', 'realtime'], true)) {
-            $fields['handler'] = $handler;
-        }
-        $errorType = $input['error_type'] ?? null;
-        if (is_string($errorType) && is_a($errorType, Throwable::class, true)) {
-            $fields['error_type'] = $errorType;
-        }
-        if (($input['exception'] ?? null) instanceof Throwable) {
-            $fields['exception_type'] = get_class($input['exception']);
+        // Older worker warnings put the handler name in "path".
+        if (! isset($context['handler']) && in_array($context['path'] ?? null, ['mail', 'realtime'], true)) {
+            $context['handler'] = $context['path'];
         }
 
         return $record->with(
-            message: in_array($record->message, self::EVENTS, true) ? $record->message : 'application.log',
-            context: $fields,
-            extra: [],
+            message: $this->redactText($message),
+            context: $this->redactFields($context),
+            extra: $this->redactFields($record->extra),
         );
+    }
+
+    private function redactFields(array $input, int $depth = 0): array
+    {
+        foreach ($input as $key => $value) {
+            $name = preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', (string) $key);
+            $name = strtolower(str_replace(['-', '.'], '_', $name));
+            $input[$key] = match (true) {
+                preg_match('~(?:^|_)'.self::SENSITIVE_SUFFIX.'$~iD', $name) === 1 => self::REDACTED,
+                is_array($value) => $depth < 9 ? $this->redactFields($value, $depth + 1) : self::REDACTED,
+                is_string($value) => $this->redactText($value),
+                is_object($value) => $value::class,
+                is_resource($value) => get_resource_type($value),
+                default => $value,
+            };
+        }
+
+        return $input;
+    }
+
+    private function redactText(string $text): string
+    {
+        $assignment = <<<'REGEX'
+            ~(?<![\w-])(["']?[\w.-]*%s["']?\s*[:=]\s*)
+            (?:\[REDACTED\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:Bearer|Basic)\s+\[REDACTED\]|[^\s&,;}\]]+)~ix
+            REGEX;
+
+        return preg_replace([
+            '~-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----~s',
+            '~\b(Bearer|Basic)[ \t]+[A-Za-z0-9._\~+\/=-]+~i',
+            '~\beyJ[\w-]+\.[\w-]+\.[\w-]+~',
+            '~(\b[a-z][a-z0-9+.-]*://)[^/\s\'"<>?#]+@~i',
+            '~^([ \t]*(?:Cookie|Set-Cookie|Authorization|Proxy-Authorization)[ \t]*:)[^\r\n]*~im',
+            sprintf($assignment, self::SENSITIVE_SUFFIX),
+        ], [
+            self::REDACTED,
+            '$1 '.self::REDACTED,
+            self::REDACTED,
+            '$1'.self::REDACTED.'@',
+            '$1 '.self::REDACTED,
+            '$1'.self::REDACTED,
+        ], $text) ?? self::REDACTED;
     }
 }

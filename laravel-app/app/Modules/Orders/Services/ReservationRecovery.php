@@ -59,7 +59,7 @@ final class ReservationRecovery
             });
         } catch (Throwable $exception) {
             Log::error('Reservation recovery pending; retry with orders:recover-reservations', [
-                'reservation_id' => $id, 'error' => $exception->getMessage(),
+                'reservation_id' => $id, 'error_type' => $exception::class,
             ]);
 
             return false;
