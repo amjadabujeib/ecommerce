@@ -5,6 +5,7 @@ namespace Tests\Unit\Observability;
 use App\Support\Observability\HttpMetrics;
 use App\Support\Observability\SafeLogFields;
 use DateTimeImmutable;
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Level;
 use Monolog\LogRecord;
 use PHPUnit\Framework\TestCase;
@@ -33,18 +34,53 @@ final class TelemetryTest extends TestCase
         }
     }
 
-    public function test_untrusted_messages_and_fields_are_discarded_before_json_formatting(): void
+    public function test_unlisted_messages_and_fields_survive_while_credentials_are_redacted(): void
     {
         $input = new LogRecord(
-            new DateTimeImmutable, 'observability', Level::Error, 'token=raw-value',
-            ['status' => 503, 'correlation_id' => 'raw-value', 'password' => 'secret', 'exception' => new RuntimeException('dsn=secret')],
-            ['request_body' => 'password=secret'],
+            new DateTimeImmutable, 'observability', Level::Error, 'New diagnostic token=message-marker retrying',
+            [
+                'status' => 503, 'route' => 'team.report', 'password' => 'password-marker',
+                'details' => ['next_step' => 'retry', 'clientSecret' => 'nested-marker'],
+                'headers' => ['Content-Type' => 'application/json', 'X-API-Key' => 'api-key-marker'],
+                'exception' => new RuntimeException('exception-marker'),
+            ],
+            ['region' => 'local', 'request_body' => 'body-marker', 'metadata' => ['refreshToken' => 'extra-marker']],
         );
         $output = (new SafeLogFields)($input);
 
-        self::assertSame('application.log', $output->message);
-        self::assertSame(['status' => 503, 'exception_type' => RuntimeException::class], $output->context);
-        self::assertSame([], $output->extra);
+        self::assertSame('New diagnostic token=[REDACTED] retrying', $output->message);
+        self::assertSame([
+            'status' => 503, 'route' => 'team.report', 'password' => '[REDACTED]',
+            'details' => ['next_step' => 'retry', 'clientSecret' => '[REDACTED]'],
+            'headers' => ['Content-Type' => 'application/json', 'X-API-Key' => '[REDACTED]'],
+            'exception_type' => RuntimeException::class,
+        ], $output->context);
+        self::assertSame([
+            'region' => 'local', 'request_body' => '[REDACTED]', 'metadata' => ['refreshToken' => '[REDACTED]'],
+        ], $output->extra);
+        self::assertStringNotContainsString('-marker', (new JsonFormatter)->format($output));
+    }
+
+    public function test_exception_messages_and_credentials_embedded_in_strings_are_redacted(): void
+    {
+        $exception = new RuntimeException('unclassified raw exception text');
+        $input = new LogRecord(
+            new DateTimeImmutable, 'observability', Level::Error, $exception->getMessage(),
+            [
+                'exception' => $exception,
+                'diagnostic' => 'Authorization: Bearer bearer-marker',
+                'endpoint' => 'https://user:uri-marker@example.test/health?api_key=query-marker&page=2',
+                'config' => '{"appKey":"json-marker with spaces","timeout":8}',
+            ],
+        );
+        $output = (new SafeLogFields)($input);
+
+        self::assertSame(RuntimeException::class, $output->message);
+        self::assertSame('Authorization: [REDACTED]', $output->context['diagnostic']);
+        self::assertSame('https://[REDACTED]@example.test/health?api_key=[REDACTED]&page=2', $output->context['endpoint']);
+        self::assertStringNotContainsString('json-marker', $output->context['config']);
+        self::assertStringContainsString('"timeout":8', $output->context['config']);
+        self::assertStringNotContainsString('-marker', (new JsonFormatter)->format($output));
     }
 
     public function test_metrics_skip_a_busy_lock_and_collect_again_after_release(): void
@@ -82,16 +118,17 @@ final class TelemetryTest extends TestCase
             new DateTimeImmutable, 'observability', Level::Warning, 'Notification consumer reconnecting.',
             ['path' => 'mail', 'error_type' => RuntimeException::class, 'reason' => 'dsn=secret'],
         );
-        self::assertSame(['handler' => 'mail', 'error_type' => RuntimeException::class], $filter($input)->context);
+        self::assertSame([
+            'path' => 'mail', 'error_type' => RuntimeException::class, 'reason' => 'dsn=[REDACTED]', 'handler' => 'mail',
+        ], $filter($input)->context);
 
         $transfer = $input->with(message: 'worker.transferred', context: [
             'handler' => 'realtime', 'error_type' => RuntimeException::class,
             'source_generation' => 0, 'generation' => 1,
         ]);
         self::assertSame([
-            'generation' => 1, 'source_generation' => 0,
             'handler' => 'realtime', 'error_type' => RuntimeException::class,
+            'source_generation' => 0, 'generation' => 1,
         ], $filter($transfer)->context);
-        self::assertSame([], $filter($input->with(context: ['path' => 'private-token', 'error_type' => 'password']))->context);
     }
 }

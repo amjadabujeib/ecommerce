@@ -434,12 +434,14 @@ metadata and records a bounded result. The outbox persists it as an optional
 property on its existing event envelope. Confirmed publication and worker
 processing retain the same ID through retry and deferred delivery. Durable
 reservation intents also store the ID for scheduled inventory compensation.
-The observability log channel restricts emitted fields and messages. Worker
+The observability log channel preserves ordinary messages and structured
+fields, including route names. Before JSON formatting it recursively redacts
+sensitive fields and masks recognizable credentials in text. Framework-reported
+exceptions retain the exception class. Worker
 failures during delivery, transfer or acknowledgement retain the order and
 event IDs, failure stage, normalized handler and exception class. Retry
-transfers record both the source generation and the published generation. User
-credentials, application secrets, raw request input and raw exception
-messages are omitted.
+transfers record both the source generation and the published generation.
+Call sites keep raw request data and raw exception details out of log records.
 
 The [runtime guide](docs/runtime/requirement-6.md) explains the alert
 thresholds and runnable evaluation. [Verification results](docs/verification/requirement-6.md)

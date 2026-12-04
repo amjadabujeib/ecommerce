@@ -94,7 +94,7 @@ final class OrderService
                         $this->updateStatus(Order::query()->findOrFail($intent->order_id), OrderStatus::Cancelled);
                         $recovered++;
                     } catch (Throwable $error) {
-                        Log::error('Order cancellation remains pending', ['order_id' => $intent->order_id, 'error' => $error->getMessage()]);
+                        Log::error('Order cancellation remains pending', ['order_id' => $intent->order_id, 'error_type' => $error::class]);
                     }
                 }
             }, 'order_id');

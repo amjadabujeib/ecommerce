@@ -80,3 +80,12 @@ The full rerun passed with **420** successful k6 requests split **140 / 141 /
 counter matched all **22** outage responses. All three replicas served
 public reads after restart and the subsequent checkout succeeded. No
 synthetic credential marker appeared in the inspected logs.
+
+## Post-evaluation log redaction
+
+The Laravel processor now keeps ordinary log messages, route names, and
+structured metadata. Tests format the filtered records as JSON and check that
+new fields and safe nested values remain visible while synthetic passwords,
+tokens, API keys, raw request bodies, and exception text stay out of the
+output. Nested context and extra metadata both pass through the same filter.
+The architecture guard and 164 Laravel tests passed locally.

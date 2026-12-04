@@ -180,7 +180,10 @@ final class GrpcInventoryGateway implements InventoryGateway
 
     private function unavailable(string $method, string $reason, ?Throwable $previous = null): InventoryUnavailableException
     {
-        Log::warning('Inventory service call failed', ['method' => $method, 'reason' => $reason]);
+        Log::warning('Inventory service call failed', [
+            'method' => $method,
+            'error_type' => $previous === null ? InventoryUnavailableException::class : $previous::class,
+        ]);
 
         return new InventoryUnavailableException("{$method}: {$reason}", $previous);
     }

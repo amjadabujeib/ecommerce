@@ -47,8 +47,8 @@ performance, real-time, and scale overlays for a regular deployment.
    The trace shows Laravel HTTP 201, the outbound `Reserve` call, the
    inventory service handling that call, confirmed RabbitMQ publication, and
    the mail worker acknowledging processing. The order and event IDs join the
-   publication and delivery records. Application logs contain only structured
-   allowlisted fields.
+   publication and delivery records. Application logs retain their original
+   event names and ordinary structured context.
 3. **Queue alert.** The verifier stops all mail consumers while RabbitMQ and
    both HTTP and real-time delivery stay available. Four disposable orders
    accumulate and the queue rule fires. Observe Grafana at the prompt, then
@@ -89,10 +89,14 @@ PHP-FPM sends the response before updating request totals and latency buckets.
 If the metrics file is locked, the collector skips that sample and records
 `http.metrics_unavailable`.
 
-Request bodies, query strings, credentials, raw exception messages and
-headers are omitted from telemetry. Nginx emits a separate JSON record with
-status, duration and the upstream correlation ID. Framework exception records
-retain the exception class. Metrics expose only replica, status class and
+Laravel masks sensitive fields in both context and extra metadata, including
+nested values. For example, an authorization header becomes `[REDACTED]`
+while a content-type header stays visible. It also masks recognizable
+credential values embedded in text. Log callers should pass diagnostic
+values as structured fields and avoid logging raw input or exception
+messages. Framework exception records retain the exception class. Nginx
+emits a separate JSON record with status, duration and the upstream
+correlation ID. Metrics expose only replica, status class and
 fixed latency buckets, plus RabbitMQ queue names. Per-replica request counts
 and latency measure Laravel. The 5xx panel and alert use the final responses
 counted at Nginx, including gateway failures.
